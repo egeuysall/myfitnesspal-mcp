@@ -27,6 +27,7 @@ export class MfpContainer extends Container<Env> {
     const encoded = new TextEncoder().encode(JSON.stringify(settings));
     const hashed = await crypto.subtle.digest("SHA-256", encoded);
     const digest = btoa(String.fromCharCode(...new Uint8Array(hashed)));
+    await this.ctx.storage.put("origin", settings.MFP_MCP_PUBLIC_URL);
     if ((await this.ctx.storage.get<string>("settings")) === digest) return;
     if (this.ctx.container?.running) {
       // SIGTERM, so the state files get their last upload.
@@ -37,6 +38,10 @@ export class MfpContainer extends Container<Env> {
       }
     }
     await this.ctx.storage.put("settings", digest);
+  }
+
+  async savedOrigin(): Promise<string | undefined> {
+    return this.ctx.storage.get<string>("origin");
   }
 
   async readState(name: string): Promise<ArrayBuffer | null> {
@@ -84,7 +89,7 @@ MfpContainer.outboundByHost = {
   },
 };
 
-export default {
+const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (!SERVED.test(url.pathname)) return new Response("Not found", { status: 404 });
@@ -103,5 +108,14 @@ export default {
       MFP_MCP_PUBLIC_URL: url.origin,
     });
     return owner.fetch(request);
+  },
+};
+
+export default {
+  fetch: worker.fetch,
+  // Wakes a sleeping container once a day; booting renews the cookie.
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    const origin = await getContainer(env.MFP, "owner").savedOrigin();
+    if (origin) await worker.fetch(new Request(`${origin}/mcp`), env);
   },
 };

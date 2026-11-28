@@ -70,3 +70,16 @@ def test_rotated_cookie_wins_until_the_seed_changes(tmp_path, monkeypatch):
     assert auth.load_cookies() == {auth.SESSION_COOKIE: "rotated"}
     state_sync.apply_cookie_seed("second", marker)
     assert auth.load_cookies() == {auth.SESSION_COOKIE: "second"}
+
+
+def test_renewal_failure_never_prints_the_cookie(monkeypatch, capsys):
+    monkeypatch.setattr(auth, "load_cookies", lambda: {auth.SESSION_COOKIE: "s3cret"})
+
+    def reject(cookies):
+        raise RuntimeError(f"rejected {cookies}")
+
+    monkeypatch.setattr(state_sync.mfp_client, "CurlCffiClient", reject)
+    state_sync.renew_cookie()
+    output = capsys.readouterr().err
+    assert "failed: RuntimeError" in output
+    assert "s3cret" not in output

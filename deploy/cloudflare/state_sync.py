@@ -13,10 +13,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from myfitnesspal_mcp import auth, config
+from myfitnesspal_mcp import auth, config, mfp_client, session_persistence
 
 STORE_URL = "http://state.internal/"
 SYNC_SECONDS = 5
+RENEW_SECONDS = 12 * 60 * 60
 SERVER_COMMAND = ["mfp-mcp", "--http", "--host", "0.0.0.0", "--port", "8484"]
 
 
@@ -103,6 +104,28 @@ def apply_cookie_seed(seed: str, marker: Path) -> None:
     marker.write_text(digest)
 
 
+def renew_cookie() -> None:
+    """Each sign-in extends the MyFitnessPal session by 30 days, so doing it on
+    a schedule keeps an unused connector from expiring."""
+    cookies = auth.load_cookies()
+    if not cookies:
+        return
+    try:
+        client = mfp_client.CurlCffiClient(cookies)
+        session_persistence.persist_session(client)
+        result = "renewed" if client.session_renewed else "not renewed"
+    except Exception as exc:
+        # The class name only: exception text could quote a cookie.
+        result = f"failed: {type(exc).__name__}"
+    print(f"MyFitnessPal session {result}", file=sys.stderr)
+
+
+def keep_renewing(stopping: threading.Event) -> None:
+    while not stopping.is_set():
+        renew_cookie()
+        stopping.wait(RENEW_SECONDS)
+
+
 def main() -> int:
     paths = state_paths()
     saved = restore(paths)
@@ -119,6 +142,7 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    threading.Thread(target=keep_renewing, args=(stopping,), daemon=True).start()
 
     while server.poll() is None:
         sync(paths, saved)

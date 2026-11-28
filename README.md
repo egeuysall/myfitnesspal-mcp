@@ -292,6 +292,9 @@ bunx wrangler secret put MFP_MCP_PASSWORD  # 16+ characters
 bunx wrangler secret put MFP_COOKIE_SEED   # your session cookie
 ```
 
+A daily cron wakes the container, which signs in again and so extends the
+session by 30 days. If MyFitnessPal signs you out anyway, set a new cookie.
+
 The connector URL is the printed `workers.dev` address plus `/mcp`. To replace
 an expired cookie, put `MFP_COOKIE_SEED` again. Set `MFP_USERNAME` the same way
 if profile lookup fails. The next request after a secret changes restarts the
