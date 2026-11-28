@@ -294,8 +294,8 @@ bunx wrangler secret put MFP_COOKIE_SEED   # your session cookie
 
 The connector URL is the printed `workers.dev` address plus `/mcp`. To replace
 an expired cookie, put `MFP_COOKIE_SEED` again. Set `MFP_USERNAME` the same way
-if profile lookup fails. A running container keeps its old secrets until it
-restarts, which a redeploy forces or 30 idle minutes does.
+if profile lookup fails. The next request after a secret changes restarts the
+container.
 
 ## Configuration
 

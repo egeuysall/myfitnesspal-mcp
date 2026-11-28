@@ -20,21 +20,23 @@ export class MfpContainer extends Container<Env> {
   sleepAfter = "30m";
   enableInternet = true;
 
-  constructor(ctx: DurableObjectState<{}>, env: Env) {
-    super(ctx, env);
-    this.envVars = {
-      MFP_MCP_PASSWORD: env.MFP_MCP_PASSWORD ?? "",
-      MFP_COOKIE_SEED: env.MFP_COOKIE_SEED ?? "",
-      MFP_USERNAME: env.MFP_USERNAME ?? "",
-      MFP_MCP_PUBLIC_URL: "",
-    };
-  }
-
-  // The public origin comes from the first request, so the config needs no
-  // account-specific hostname.
-  override async fetch(request: Request): Promise<Response> {
-    this.envVars = { ...this.envVars, MFP_MCP_PUBLIC_URL: new URL(request.url).origin };
-    return super.fetch(request);
+  // Settings come from the Worker on every request: it sees a changed secret
+  // right away, and a running container keeps the environment it booted with.
+  async applySettings(settings: Record<string, string>): Promise<void> {
+    this.envVars = settings;
+    const encoded = new TextEncoder().encode(JSON.stringify(settings));
+    const hashed = await crypto.subtle.digest("SHA-256", encoded);
+    const digest = btoa(String.fromCharCode(...new Uint8Array(hashed)));
+    if ((await this.ctx.storage.get<string>("settings")) === digest) return;
+    if (this.ctx.container?.running) {
+      // SIGTERM, so the state files get their last upload.
+      await this.stop();
+      for (let waited = 0; this.ctx.container.running; waited++) {
+        if (waited === 150) throw new Error("container did not stop");
+        await scheduler.wait(200);
+      }
+    }
+    await this.ctx.storage.put("settings", digest);
   }
 
   async readState(name: string): Promise<ArrayBuffer | null> {
@@ -92,6 +94,14 @@ export default {
     if (!env.MFP_MCP_PASSWORD) {
       return new Response("Set the MFP_MCP_PASSWORD secret.", { status: 503 });
     }
-    return getContainer(env.MFP, "owner").fetch(request);
+    const owner = getContainer(env.MFP, "owner");
+    await owner.applySettings({
+      MFP_MCP_PASSWORD: env.MFP_MCP_PASSWORD,
+      MFP_COOKIE_SEED: env.MFP_COOKIE_SEED ?? "",
+      MFP_USERNAME: env.MFP_USERNAME ?? "",
+      // From the request, so the config needs no account-specific hostname.
+      MFP_MCP_PUBLIC_URL: url.origin,
+    });
+    return owner.fetch(request);
   },
 };
