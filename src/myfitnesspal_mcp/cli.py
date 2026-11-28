@@ -58,10 +58,15 @@ def main() -> None:
             raise SystemExit(run_check())
         raise SystemExit(run_auth_flow(clipboard=args.clipboard))
 
-    from .server import mcp
+    from .server import mcp, remote
 
     if args.http:
-        mcp.run(transport="streamable-http", host=args.host, port=args.port)
+        mcp.run(
+            transport="streamable-http",
+            host=args.host,
+            port=args.port,
+            transport_security=remote.transport_security() if remote else None,
+        )
     else:
         mcp.run()
 

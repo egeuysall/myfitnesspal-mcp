@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- OAuth sign-in for `--http`, enabled by `MFP_MCP_PUBLIC_URL` and
+  `MFP_MCP_PASSWORD`, so the server can be added as a Claude custom connector.
+  A Dockerfile and a Cloudflare Containers deployment are included. Without
+  those variables nothing changes.
 - `fitness_complete_day` reports whether a diary day is marked complete, or
   marks it complete or reopens it, as the website's "Complete This Entry"
   button does. A bare call only reports.

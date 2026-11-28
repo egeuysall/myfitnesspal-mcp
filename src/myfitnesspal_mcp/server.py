@@ -18,6 +18,7 @@ from . import (
     mfp_client,
     notes,
     refresh,
+    remote_auth,
     sync,
     water,
 )
@@ -40,7 +41,14 @@ class _Server(MCPServer):
             raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc
 
 
-mcp = _Server("myfitnesspal", version=__version__)
+remote = remote_auth.from_env()
+mcp = _Server(
+    "myfitnesspal",
+    version=__version__,
+    **(remote.server_options() if remote else {}),
+)
+if remote:
+    remote.add_login_route(mcp)
 
 READS_MFP = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 READS_LOCAL = ToolAnnotations(readOnlyHint=True, openWorldHint=False)

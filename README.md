@@ -244,10 +244,58 @@ mfp-mcp --http --host 127.0.0.1 --port 8484
 
 This serves streamable HTTP at `/mcp`. A session idle for 30 minutes is closed,
 and the client has to reconnect; clients that keep the event stream open aren't
-affected. **There is no built-in authentication —
-never expose it to the internet.** Bind to localhost and front it with
-something that authenticates for you: a VPN/tailnet (e.g. `tailscale serve`),
-an authenticating reverse proxy, or an OAuth-aware MCP gateway.
+affected. **Unless you set up the connector sign-in below, there is no
+authentication — never expose it to the internet.** Bind to localhost and front
+it with something that authenticates for you: a VPN/tailnet (e.g.
+`tailscale serve`), an authenticating reverse proxy, or an OAuth-aware MCP
+gateway.
+
+### Claude custom connector
+
+Set both of these and `--http` requires OAuth sign-in. Only Claude's callback
+URL can register, and you approve it by typing the password.
+
+```bash
+export MFP_MCP_PUBLIC_URL=https://mfp.example.com  # origin only, no /mcp
+export MFP_MCP_PASSWORD="$(openssl rand -base64 24)"  # save this
+mfp-mcp --http
+```
+
+Point an HTTPS tunnel or proxy at port 8484, then add
+`https://mfp.example.com/mcp` as a custom connector in claude.ai, leaving the
+OAuth client ID and secret empty. Changing the password signs every client out.
+Five wrong passwords lock sign-in for 15 minutes.
+
+With Docker, `/data` holds the cookie, cache, and sign-ins, so keep it on a
+persistent volume. Set `TZ` to your time zone (the image defaults to
+`America/Chicago`) so "today" is your day.
+
+```bash
+docker build -t mfp-mcp .
+docker run -d --name mfp-mcp -p 127.0.0.1:8484:8484 -v mfp-data:/data \
+  -e MFP_MCP_PUBLIC_URL -e MFP_MCP_PASSWORD mfp-mcp
+docker exec -it mfp-mcp mfp-mcp auth
+```
+
+### Cloudflare
+
+[`deploy/cloudflare`](deploy/cloudflare) runs the server in a Cloudflare
+Container (Workers Paid plan, Docker running locally). The container's disk is
+wiped on restart, so the cookie, cache, and sign-ins are copied to the Worker's
+Durable Object within a few seconds of changing.
+
+```bash
+cd deploy/cloudflare
+bun install
+bun run deploy
+bunx wrangler secret put MFP_MCP_PASSWORD  # 16+ characters
+bunx wrangler secret put MFP_COOKIE_SEED   # your session cookie
+```
+
+The connector URL is the printed `workers.dev` address plus `/mcp`. To replace
+an expired cookie, put `MFP_COOKIE_SEED` again. Set `MFP_USERNAME` the same way
+if profile lookup fails. A running container keeps its old secrets until it
+restarts, which a redeploy forces or 30 idle minutes does.
 
 ## Configuration
 
@@ -258,6 +306,8 @@ an authenticating reverse proxy, or an OAuth-aware MCP gateway.
 | `MFP_IMPERSONATE` | curl_cffi browser fingerprint (try `chrome124` on 403s) | `chrome` |
 | `MFP_SYNC_DAYS` | Gap-fill lookback window in days | `30` |
 | `MFP_MCP_DATA_DIR` | Where the SQLite cache + browser profile live | platform data dir |
+| `MFP_MCP_PUBLIC_URL` | Public HTTPS origin; turns on OAuth for `--http` | – |
+| `MFP_MCP_PASSWORD` | Sign-in password, 16+ characters; required with the URL | – |
 
 ## Troubleshooting
 

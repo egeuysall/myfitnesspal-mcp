@@ -1,0 +1,15 @@
+.git
+.venv
+.env
+.env.*
+cookies*
+*.db
+tests
+assets
+demo.gif
+node_modules
+**/node_modules
+.wrangler
+**/.wrangler
+.dev.vars
+**/.dev.vars

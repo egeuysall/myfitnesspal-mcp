@@ -38,6 +38,14 @@ def username_env() -> str | None:
     return os.environ.get("MFP_USERNAME")
 
 
+def public_url_env() -> str | None:
+    return os.environ.get("MFP_MCP_PUBLIC_URL")
+
+
+def password_env() -> str | None:
+    return os.environ.get("MFP_MCP_PASSWORD")
+
+
 def impersonate() -> str:
     return os.environ.get("MFP_IMPERSONATE", "chrome")
 
