@@ -1,0 +1,97 @@
+import { Container, getContainer, type OutboundHandlerContext } from "@cloudflare/containers";
+
+export { ContainerProxy } from "@cloudflare/containers";
+
+interface Env {
+  MFP: DurableObjectNamespace<MfpContainer>;
+  MFP_MCP_PASSWORD?: string;
+  MFP_COOKIE_SEED?: string;
+  MFP_USERNAME?: string;
+}
+
+const STATE_FILES = new Set(["cookies.json", "oauth.json", "data.db", "seed.sha256"]);
+// A Durable Object value tops out at 2 MB.
+const CHUNK_BYTES = 1024 * 1024;
+// Anything else gets a 404 here, so scanners don't keep the container awake.
+const SERVED = /^\/(mcp|authorize|token|register|revoke|login|\.well-known\/oauth-[a-z-]+(\/mcp)?)$/;
+
+export class MfpContainer extends Container<Env> {
+  defaultPort = 8484;
+  sleepAfter = "30m";
+  enableInternet = true;
+
+  constructor(ctx: DurableObjectState<{}>, env: Env) {
+    super(ctx, env);
+    this.envVars = {
+      MFP_MCP_PASSWORD: env.MFP_MCP_PASSWORD ?? "",
+      MFP_COOKIE_SEED: env.MFP_COOKIE_SEED ?? "",
+      MFP_USERNAME: env.MFP_USERNAME ?? "",
+      MFP_MCP_PUBLIC_URL: "",
+    };
+  }
+
+  // The public origin comes from the first request, so the config needs no
+  // account-specific hostname.
+  override async fetch(request: Request): Promise<Response> {
+    this.envVars = { ...this.envVars, MFP_MCP_PUBLIC_URL: new URL(request.url).origin };
+    return super.fetch(request);
+  }
+
+  async readState(name: string): Promise<ArrayBuffer | null> {
+    const count = await this.ctx.storage.get<number>(`state:${name}`);
+    if (count === undefined) return null;
+    const parts: ArrayBuffer[] = [];
+    for (let index = 0; index < count; index++) {
+      const part = await this.ctx.storage.get<ArrayBuffer>(`state:${name}:${index}`);
+      if (!part) throw new Error(`missing chunk ${index} of ${name}`);
+      parts.push(part);
+    }
+    return new Blob(parts).arrayBuffer();
+  }
+
+  async writeState(name: string, data: ArrayBuffer): Promise<void> {
+    await this.ctx.storage.transaction(async (storage) => {
+      const previous = (await storage.get<number>(`state:${name}`)) ?? 0;
+      const count = Math.ceil(data.byteLength / CHUNK_BYTES);
+      for (let index = 0; index < count; index++) {
+        const chunk = data.slice(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES);
+        await storage.put(`state:${name}:${index}`, chunk);
+      }
+      for (let index = count; index < previous; index++) {
+        await storage.delete(`state:${name}:${index}`);
+      }
+      await storage.put(`state:${name}`, count);
+    });
+  }
+}
+
+// state.internal only resolves from inside the container; nothing public
+// reaches this handler.
+MfpContainer.outboundByHost = {
+  "state.internal": async (request: Request, env: unknown, ctx: OutboundHandlerContext) => {
+    const name = new URL(request.url).pathname.slice(1);
+    if (!STATE_FILES.has(name)) return new Response("unknown file", { status: 404 });
+    const namespace = (env as Env).MFP;
+    const owner = namespace.get(namespace.idFromString(ctx.containerId));
+    if (request.method === "PUT") {
+      await owner.writeState(name, await request.arrayBuffer());
+      return new Response(null, { status: 204 });
+    }
+    const data = await owner.readState(name);
+    return data ? new Response(data) : new Response("not saved yet", { status: 404 });
+  },
+};
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (!SERVED.test(url.pathname)) return new Response("Not found", { status: 404 });
+    if (url.protocol !== "https:" && url.hostname !== "localhost") {
+      return new Response("HTTPS required", { status: 400 });
+    }
+    if (!env.MFP_MCP_PASSWORD) {
+      return new Response("Set the MFP_MCP_PASSWORD secret.", { status: 503 });
+    }
+    return getContainer(env.MFP, "owner").fetch(request);
+  },
+};

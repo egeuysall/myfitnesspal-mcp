@@ -14,3 +14,6 @@ uv.lock
 .mypy_cache/
 .ruff_cache/
 .venv*/
+node_modules/
+.wrangler/
+.dev.vars
